@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src https://icons.app-usage.invalid; base-uri 'none'; form-action 'none'">
+  <title>软件使用情况</title>
+  <link rel="stylesheet" href="report.css?v=11">
+  <script src="report.js?v=11" defer></script>
+</head>
+<body>
+  <div class="page">
+    <header class="masthead">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><h1>软件使用情况</h1>
+        <span id="tracking-status" class="muted" role="status" hidden></span>
+      </div>
+      <div class="toolbar">
+        <div class="periods" role="group" aria-label="统计周期">
+          <button type="button" data-range="0" aria-pressed="true">日</button>
+          <button type="button" data-range="1" aria-pressed="false">周</button>
+          <button type="button" data-range="2" aria-pressed="false">月</button>
+          <button id="custom" type="button" aria-pressed="false" aria-haspopup="dialog">自定义</button>
+        </div>
+        <div class="navigation" role="group" aria-label="切换日期">
+          <button id="previous" class="step symbol" type="button" aria-label="前一天">&#xE76B;</button>
+          <span id="date" class="date" aria-live="polite">正在读取…</span>
+          <button id="next" class="step symbol" type="button" aria-label="后一天">&#xE76C;</button>
+          <button id="current" type="button" hidden>回到今天</button>
+        </div>
+      </div>
+      <div class="masthead-actions">
+        <button id="open-sites" class="plain" type="button" aria-haspopup="dialog" hidden>网站统计</button>
+        <details id="tools">
+          <summary class="plain">更多<span class="symbol" aria-hidden="true">&#xE70D;</span></summary>
+          <div class="tools-panel">
+            <label id="mode-label" for="group-mode">排行显示</label>
+            <select id="group-mode" aria-label="排行显示">
+              <option value="known">按规则合并</option>
+              <option value="name">同名软件也合并</option>
+              <option value="raw">分开查看</option>
+            </select>
+            <button id="manage" class="plain" type="button" aria-haspopup="dialog" hidden>合并管理</button>
+            <button id="refresh" class="plain" type="button" title="重新读取已保存的使用记录">刷新记录</button>
+            <button id="classic" class="plain" type="button" hidden>经典界面与设置</button>
+          </div>
+        </details>
+      </div>
+    </header>
+    <main id="report" aria-busy="true">
+      <p id="notice" class="notice" role="status" hidden></p>
+      <div id="content" hidden>
+        <div class="columns">
+          <section id="activity" class="activity" aria-labelledby="activity-title">
+            <div class="overview">
+              <h2 id="activity-title" tabindex="-1">前台使用时长</h2>
+              <div id="total" class="total"></div>
+              <div class="summary"><span id="summary"></span><span id="comparison" hidden></span></div>
+            </div>
+            <div class="chart-head">
+              <h2 id="chart-title">使用日历</h2>
+              <span id="chart-hint" class="muted"></span>
+              <button id="timeline-toggle" type="button" class="plain soft" aria-expanded="false" aria-controls="timeline-chart timeline-table" hidden>查看时间线</button>
+            </div>
+            <div id="calendar" hidden>
+              <div class="weekdays" aria-hidden="true"><span>周一</span><span>周二</span><span>周三</span><span>周四</span><span>周五</span><span>周六</span><span>周日</span></div>
+              <div id="calendar-days" class="calendar-days" role="group" aria-labelledby="chart-title"></div>
+              <div class="calendar-legend"><span>每日用时</span><span class="legend-scale"><i></i><i></i><i></i><i></i><i></i></span><span id="calendar-maximum"></span></div>
+            </div>
+            <div id="bars" hidden>
+              <div id="scale" aria-hidden="true"></div>
+              <div id="chart" class="chart" role="group" aria-labelledby="chart-title"></div>
+              <div id="axis" class="axis" aria-hidden="true"></div>
+            </div>
+            <section id="timeline" class="timeline" aria-labelledby="chart-title" hidden>
+              <div id="timeline-chart" class="timeline-chart" hidden aria-hidden="true">
+                <div id="track" class="track"></div>
+                <div class="axis"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+              </div>
+              <p id="timeline-note" class="muted" hidden></p>
+              <div id="timeline-table" class="intervals" hidden>
+                <table>
+                  <thead><tr><th scope="col">应用</th><th scope="col">开始 – 结束</th><th scope="col">时长</th></tr></thead>
+                  <tbody id="intervals"></tbody>
+                </table>
+              </div>
+            </section>
+          </section>
+          <section class="ranking" aria-labelledby="ranking-title">
+            <div class="ranking-head" id="ranking-head">
+              <h2 id="ranking-title">使用排行</h2>
+              <span id="app-count" class="muted"></span>
+              <label class="search-box"><span class="symbol" aria-hidden="true">&#xE721;</span>
+                <input type="search" id="app-search" placeholder="搜索软件或网站" aria-label="搜索软件、网站或分组" autocomplete="off" spellcheck="false">
+              </label>
+            </div>
+            <div id="rank-note" class="rank-note muted" role="status"></div>
+            <div id="empty-apps" class="empty" role="status" hidden>
+              <h2>这段时间没有使用记录</h2>
+              <p>可以切换日期，查看其他时段。</p>
+            </div>
+            <button type="button" class="plain soft" id="clear-search" hidden>清空搜索</button>
+            <ol id="apps" class="apps"></ol>
+            <button type="button" class="plain more-apps" aria-expanded="false" aria-controls="apps" id="more-apps" hidden>查看全部</button>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+  <dialog id="sites" aria-labelledby="site-title">
+    <div class="site-head">
+      <div><h2 id="site-title">网站统计</h2><p id="site-period" class="muted"></p></div>
+      <button id="close-sites" class="plain" type="button" autofocus>返回排行</button>
+    </div>
+    <div class="site-stats">
+      <div>网页总用时<strong id="site-total"></strong></div>
+      <div>已归类<strong id="site-known"></strong></div>
+      <div>未归类<strong id="site-unknown"></strong></div>
+    </div>
+    <details id="missing-sites" class="site-about muted" hidden>
+      <summary>为什么有未归类网页？</summary>
+      <p id="missing-info"></p>
+    </details>
+    <p id="site-warning" class="notice" hidden></p>
+    <div id="site-results" hidden>
+      <div class="rank-tools">
+        <input type="search" id="site-search" placeholder="搜索域名" aria-label="搜索全部域名" autocomplete="off" spellcheck="false">
+        <div id="site-note" class="muted rank-note" role="status"></div>
+      </div>
+      <ol id="domains" class="apps"></ol>
+      <button type="button" class="plain more-apps" id="more-sites" aria-controls="domains" aria-expanded="false" hidden></button>
+    </div>
+    <p id="site-empty" class="empty">本期没有可归类的网站记录。</p>
+    <p id="estimate-about" class="site-about muted" hidden>估算来自本机历史。「含估算」表示还包含实测时间。</p>
+    <section class="connection">
+      <div class="site-head"><strong id="site-status"></strong><button id="site-switch" class="plain" type="button" hidden></button></div>
+      <p id="site-instructions"></p>
+      <details><summary>采样与权限</summary>
+        <p id="site-sample"></p>
+        <p>开启会在当前 Windows 用户下注册本机连接。扩展需要在普通网页运行脚本，只有本机前台采样时才返回聚焦页面的域名（含子域名）。不读取历史、标题、路径或搜索词，隐身模式禁用。</p>
+        <p>本机 chrome-sites.tsv 只存日期、域名与时长。停止接收会取消注册，保留已有统计。可在 Chrome 扩展管理中移除此扩展。</p>
+      </details>
+    </section>
+  </dialog>
+  <dialog id="dates" aria-labelledby="dates-title">
+    <div class="site-head"><h2 id="dates-title">自定义日期</h2><button class="plain" data-close type="button">取消</button></div>
+    <div class="date-fields">
+      <label>开始日期<input type="date" id="date-from" required min="1970-01-01" autofocus></label>
+      <label>结束日期<input type="date" id="date-to" required min="1970-01-01"></label>
+    </div>
+    <div class="dialog-actions">
+      <button class="plain soft" data-span="7" type="button">近 7 天</button>
+      <button class="plain soft" data-span="30" type="button">近 30 天</button>
+      <button class="plain primary" id="apply-dates" type="button">查看统计</button>
+    </div>
+    <p class="muted" id="dates-note" role="status"></p>
+  </dialog>
+  <dialog id="insight" aria-labelledby="insight-name">
+    <div class="site-head">
+      <h2 id="insight-name"></h2><button class="plain" data-close type="button" autofocus>返回排行</button>
+    </div>
+    <p class="muted" id="insight-period"></p>
+    <div class="insight-summary"><strong id="insight-total"></strong><span id="insight-share"></span></div>
+    <div id="sources" class="breakdown"></div>
+    <div class="site-head trend-head">
+      <h3>每日用时</h3>
+      <div class="periods" role="group" aria-label="趋势天数">
+        <button type="button" data-days="7" aria-pressed="true">7 天</button>
+        <button type="button" data-days="30" aria-pressed="false">30 天</button>
+      </div>
+    </div>
+    <p class="muted" id="trend-info" role="status"></p>
+    <div id="trend-plot" class="chart"></div>
+    <div id="trend-labels" class="axis"></div>
+    <p class="muted" id="insight-help"></p>
+    <details id="app-intervals" hidden><summary></summary><div class="breakdown" id="app-times"></div></details>
+    <div class="dialog-actions"><button class="plain soft" id="insight-merge" type="button">合并到分组</button></div>
+  </dialog>
+  <dialog id="groups" aria-labelledby="groups-title">
+    <div class="site-head">
+      <h2 id="groups-title">合并管理</h2><button class="plain" data-close type="button" autofocus>返回排行</button>
+    </div>
+    <p id="group-help" class="muted"></p>
+    <div id="group-list">
+      <div id="saved-groups"></div>
+      <div class="dialog-actions">
+        <button id="reset-groups" class="plain" type="button">恢复默认</button>
+        <button id="new-group" class="plain primary" type="button">新建分组</button>
+      </div>
+    </div>
+    <div id="group-form" hidden>
+      <label class="field">分组名称<input id="group-name" type="text" maxlength="48" placeholder="例如 学习工具" autocomplete="off"></label>
+      <div class="site-head"><h3 id="member-count">选择成员</h3><button class="plain" id="manual-toggle" type="button" aria-expanded="false">手动添加</button></div>
+      <div id="manual" class="rank-tools" hidden>
+        <select id="manual-type" aria-label="成员类型"><option value="site">网站</option><option value="app">软件</option></select>
+        <input id="manual-value" aria-label="域名或软件名" placeholder="例如 study.test" autocomplete="off" spellcheck="false">
+        <button class="plain soft" type="button" id="manual-add">添加</button>
+      </div>
+      <div class="rank-tools"><input type="search" id="member-search" placeholder="搜索本期软件、网站或已有成员" autocomplete="off" aria-label="查找成员"></div>
+      <div id="member-list" class="breakdown"></div>
+      <div class="dialog-actions">
+        <button class="plain danger" id="remove-group" type="button">解散分组</button>
+        <button class="plain" id="cancel-group" type="button">取消</button>
+        <button class="plain primary" id="save-group" type="button">保存分组</button>
+      </div>
+    </div>
+    <div id="confirm-groups" hidden>
+      <p id="confirm-text"></p>
+      <div class="dialog-actions"><button class="plain" type="button" id="confirm-no">取消</button><button class="plain primary" type="button" id="confirm-yes">确认</button></div>
+    </div>
+    <p class="notice" id="group-error" role="alert" hidden></p>
+  </dialog>
+</body>
+</html>
+

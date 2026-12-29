@@ -1,7 +1,33 @@
-# Local build outputs and shortcuts
-*.exe
-*.lnk
+# 本机项目根目录还可能放有旧版程序、交接资料和私人文档
+/*
+!/.gitignore
+!/README.md
+!/screenshot.png
+!/build.ps1
+!/build-preview.ps1
+!/test-compact.ps1
+!/src/
 
-# Local application records and icon cache
-usage.tsv*
+# 忽略开发环境、用户记录、测试和构建产物
+AGENTS.md
+*.exe
+*.dll
+*.pdb
+*.lnk
+*.log
+*.tmp
+*.tsv*
+*.zip
+ranking-groups.json*
+report-window.txt*
+classic-window.txt*
 icons/
+Recovery/
+.preview-output/
+.review-output/
+
+# 只发布核验过的完整包及校验值
+!/downloads/
+/downloads/*
+!/downloads/WindowsAppUsage-2.0.0-x64.zip
+!/downloads/WindowsAppUsage-2.0.0-x64.zip.sha256

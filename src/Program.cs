@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -54,6 +54,7 @@ namespace AppUsage
         private readonly UsageLog log;
         private readonly ApplicationIcons icons;
         private readonly ActivityTracker tracker;
+        private readonly ChromeLink chrome;
         private readonly StartupSetting startup;
         private readonly Forms.NotifyIcon tray;
         private readonly Forms.ContextMenuStrip trayMenu;
@@ -63,25 +64,42 @@ namespace AppUsage
         private readonly Stopwatch sinceSave = Stopwatch.StartNew();
         private bool exiting;
         private bool ranIconLookup;
-        private bool storageWarningActive;
+        private string displayedStorageIssue;
         private string saveError;
         private Dashboard window;
+#if WEB_DASHBOARD
+        private readonly string dataDirectory;
+        private readonly bool isolated;
+        private Window webWindow;
+        private readonly WindowPlacement reportPlacement;
+        private string lastWebQuery = "0||0";
+        private bool webUnavailable;
+#endif
         private int selectedRange;
-        private Rect windowBounds = Rect.Empty;
-        private bool windowMaximized;
+        private readonly WindowPlacement classicPlacement;
 
         internal UsageApplication(string dataDirectory, bool isolated, EventWaitHandle activate)
         {
+#if WEB_DASHBOARD
+            this.dataDirectory = dataDirectory;
+            this.isolated = isolated;
+            reportPlacement = new WindowPlacement(dataDirectory, "report-window.txt");
+#endif
+            classicPlacement = new WindowPlacement(dataDirectory, "classic-window.txt");
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             log = new UsageLog(dataDirectory);
             icons = new ApplicationIcons(dataDirectory);
-            tracker = new ActivityTracker(log);
+            chrome = new ChromeLink(isolated);
+            tracker = new ActivityTracker(log, chrome);
             startup = new StartupSetting(isolated);
             trayIcon = Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetEntryAssembly().Location) ??
                 (Icon)SystemIcons.Application.Clone();
 
             trayMenu = new Forms.ContextMenuStrip();
             trayMenu.Items.Add("打开使用情况", null, delegate { ShowWindow(); });
+#if WEB_DASHBOARD
+            trayMenu.Items.Add("经典界面与设置", null, delegate { ShowClassicWindow(); });
+#endif
             trayMenu.Items.Add(new Forms.ToolStripSeparator());
             trayMenu.Items.Add("退出并停止记录", null, delegate { ExitApp(); });
             tray = new Forms.NotifyIcon
@@ -94,7 +112,7 @@ namespace AppUsage
 
             SystemEvents.SessionSwitch += OnSessionSwitch;
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
-            SessionEnding += delegate { Save(); };
+            SessionEnding += OnSessionEnding;
 
             timer = new DispatcherTimer(DispatcherPriority.Background)
             {
@@ -122,6 +140,7 @@ namespace AppUsage
             finally
             {
                 timer.Stop();
+                chrome.Dispose();
                 activationWait.Unregister(null);
                 SystemEvents.SessionSwitch -= OnSessionSwitch;
                 SystemEvents.PowerModeChanged -= OnPowerModeChanged;
@@ -144,14 +163,23 @@ namespace AppUsage
                 sinceSave.Restart();
             }
             if (window != null && window.IsVisible)
-                window.UpdateStatus(tracker.Status, log.LoadError ?? saveError);
+                window.UpdateStatus(tracker.Status, StorageIssue);
         }
 
-        private void Save()
+        private void OnSessionEnding(object sender, SessionEndingCancelEventArgs e)
+        {
+            tracker.Sample();
+            Save(true);
+            if (log.HasUnsaved)
+                e.Cancel = true;
+        }
+
+        private void Save(bool sessionEnding = false)
         {
             try
             {
                 log.Save();
+                if (log.HistoryWarning == null && log.LoadError == null) log.Sites.Save();
                 saveError = null;
             }
             catch (IOException)
@@ -162,62 +190,155 @@ namespace AppUsage
             {
                 saveError = "无法写入使用记录，请检查保存目录的权限";
             }
-            UpdateStorageStatus();
+            UpdateStorageStatus(sessionEnding && log.HasUnsaved);
         }
 
-        private void UpdateStorageStatus()
+        private string StorageIssue { get { return log.LoadError ?? saveError ?? log.HistoryWarning ?? log.Sites.Warning; } }
+
+        private void UpdateStorageStatus(bool sessionEndingBlocked = false)
         {
-            string issue = log.LoadError ?? saveError;
+            string issue = StorageIssue;
             if (window != null && window.IsVisible)
                 window.UpdateStatus(tracker.Status, issue);
 
             bool failed = issue != null;
-            if (failed == storageWarningActive)
+            if (string.Equals(issue, displayedStorageIssue, StringComparison.Ordinal) && !sessionEndingBlocked)
                 return;
-            storageWarningActive = failed;
+            displayedStorageIssue = issue;
             tray.Text = failed ? "应用使用情况 · 记录异常" : "应用使用情况";
             if (failed && tray.Visible)
-                tray.ShowBalloonTip(5000, "使用记录异常", issue + "。新记录暂存在内存，退出前请留意保存状态。",
-                    Forms.ToolTipIcon.Warning);
+            {
+                string detail = sessionEndingBlocked
+                    ? "。还有记录暂存在内存，请等保存成功后再关机或注销。"
+                    : log.HasUnsaved ? "。新记录尚未保存，退出前请留意保存状态。" : "";
+                tray.ShowBalloonTip(5000, "使用记录异常", issue + detail, Forms.ToolTipIcon.Warning);
+            }
         }
 
         private void ShowWindow()
         {
             if (exiting)
                 return;
+#if WEB_DASHBOARD
+            if (!webUnavailable)
+            {
+                try
+                {
+                    if (webWindow == null)
+                        webWindow = CreateWebWindow();
+                    if (window != null)
+                        window.Close();
+                    MainWindow = webWindow;
+                    Present(webWindow);
+                    LookUpExistingIcons();
+                    return;
+                }
+                catch (Exception)
+                {
+                    DisableWebWindow();
+                    return;
+                }
+            }
+#endif
+            ShowClassicWindow();
+        }
+
+#if WEB_DASHBOARD
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private Window CreateWebWindow()
+        {
+            var dashboard = new WebDashboard(Path.Combine(dataDirectory, "WebView2"), icons, isolated ? dataDirectory : null,
+                (request, registerIcon) =>
+                {
+                    if (request.StartsWith("refresh:", StringComparison.Ordinal))
+                    {
+                        request = request.Substring(8);
+                        log.Sites.RetryRead();
+                        log.Rules.RetryRead();
+                    }
+                    bool includeTimeline = request.StartsWith("timeline:", StringComparison.Ordinal);
+                    if (includeTimeline) request = request.Substring("timeline:".Length);
+                    if (request.StartsWith("groups:", StringComparison.Ordinal))
+                    {
+                        string failure = log.Rules.Save(request.Substring(7));
+                        if (failure != null)
+                            return () => new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new { groupError = failure });
+                        request = "resume";
+                    }
+                    if (request == "sites-on" || request == "sites-off")
+                    {
+                        chrome.SetEnabled(request == "sites-on");
+                        request = "resume";
+                    }
+                    return PreviewReport.Capture(log,
+                        request == "resume" ? lastWebQuery : request, DateTime.Today, tracker.Status,
+                        saveError, registerIcon, query => lastWebQuery = query, chrome.Status, !includeTimeline);
+                },
+                ShowClassicWindow,
+                DisableWebWindow);
+            reportPlacement.Attach(dashboard);
+            dashboard.Icon = CreateWindowIcon();
+            dashboard.Closed += delegate
+            {
+                if (webWindow == dashboard) webWindow = null;
+                if (MainWindow == dashboard) MainWindow = null;
+            };
+            return dashboard;
+        }
+
+        private void DisableWebWindow()
+        {
+            if (webUnavailable || exiting)
+                return;
+            webUnavailable = true;
+            bool showClassic = webWindow == null || webWindow.IsVisible;
+            var failed = webWindow;
+            webWindow = null;
+            if (MainWindow == failed)
+                MainWindow = null;
+            if (failed != null)
+                failed.Close();
+            if (showClassic)
+                ShowClassicWindow();
+        }
+#endif
+
+        private void ShowClassicWindow()
+        {
+            if (exiting)
+                return;
+#if WEB_DASHBOARD
+            if (webWindow != null)
+                webWindow.Close();
+#endif
             if (window == null)
                 window = CreateWindow();
 
-            window.UpdateStatus(tracker.Status, log.LoadError ?? saveError);
-            window.Show();
-            if (window.WindowState == WindowState.Minimized)
-                window.WindowState = WindowState.Normal;
-            window.Activate();
+            window.UpdateStatus(tracker.Status, StorageIssue);
+            Present(window);
             LookUpExistingIcons();
+        }
+
+        private static void Present(Window dashboard)
+        {
+            dashboard.Show();
+            if (dashboard.WindowState == WindowState.Minimized)
+                dashboard.WindowState = WindowState.Normal;
+            dashboard.Activate();
         }
 
         private Dashboard CreateWindow()
         {
+#if WEB_DASHBOARD
+            var dashboard = new Dashboard(log, startup, icons, selectedRange, webUnavailable ? (Action)null : ShowWindow);
+#else
             var dashboard = new Dashboard(log, startup, icons, selectedRange);
-            if (!windowBounds.IsEmpty)
-            {
-                dashboard.WindowStartupLocation = WindowStartupLocation.Manual;
-                dashboard.Left = windowBounds.Left;
-                dashboard.Top = windowBounds.Top;
-                dashboard.Width = windowBounds.Width;
-                dashboard.Height = windowBounds.Height;
-            }
-            if (windowMaximized)
-                dashboard.WindowState = WindowState.Maximized;
-
-            dashboard.Icon = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(
-                trayIcon.Handle, Int32Rect.Empty, System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
-            dashboard.Icon.Freeze();
+#endif
+            classicPlacement.Attach(dashboard);
+            dashboard.Icon = CreateWindowIcon();
             dashboard.Closing += delegate
             {
                 selectedRange = dashboard.SelectedRange;
-                windowBounds = dashboard.RestoreBounds;
-                windowMaximized = dashboard.WindowState == WindowState.Maximized;
             };
             dashboard.Closed += delegate
             {
@@ -226,6 +347,14 @@ namespace AppUsage
             };
             MainWindow = dashboard;
             return dashboard;
+        }
+
+        private System.Windows.Media.ImageSource CreateWindowIcon()
+        {
+            var icon = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(
+                trayIcon.Handle, Int32Rect.Empty, System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
+            icon.Freeze();
+            return icon;
         }
 
         private void LookUpExistingIcons()
@@ -263,12 +392,15 @@ namespace AppUsage
         {
             tracker.Sample();
             Save();
-            if (log.NeedsSave)
+            if (log.HasUnsaved)
             {
-                const string text = "最新记录未能保存。仍要退出并停止记录吗？";
+                string text = (log.Sites.OnlyPairPending ? (log.NeedsSave ? "最新应用记录和备份校验信息" : "备份校验信息") :
+                    log.Sites.NeedsSave && log.NeedsSave ? "最新应用和网站记录" :
+                    log.Sites.NeedsSave ? "最新网站记录" : "最新应用记录") + "未能保存。仍要退出并停止记录吗？";
                 const string title = "退出应用使用情况";
-                var result = window != null && window.IsVisible
-                    ? MessageBox.Show(window, text, title, MessageBoxButton.YesNo, MessageBoxImage.Warning)
+                var owner = MainWindow;
+                var result = owner != null && owner.IsVisible
+                    ? MessageBox.Show(owner, text, title, MessageBoxButton.YesNo, MessageBoxImage.Warning)
                     : MessageBox.Show(text, title, MessageBoxButton.YesNo, MessageBoxImage.Warning);
                 if (result != MessageBoxResult.Yes)
                     return;

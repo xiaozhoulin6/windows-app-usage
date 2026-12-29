@@ -78,6 +78,21 @@ namespace AppUsage
             catch (ExternalException) { return false; }
         }
 
+        internal byte[] EncodePng(string id)
+        {
+            var image = Get(id) as BitmapSource;
+            if (image == null)
+                return null;
+
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(image));
+            using (var stream = new MemoryStream())
+            {
+                encoder.Save(stream);
+                return stream.ToArray();
+            }
+        }
+
         internal static List<KeyValuePair<string, string>> FindRunning(HashSet<string> missing)
         {
             var matches = new List<KeyValuePair<string, string>>();

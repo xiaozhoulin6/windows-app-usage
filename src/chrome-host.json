@@ -1,0 +1,9 @@
+{
+  "name": "local.appusage.chrome",
+  "description": "AppUsage local Chrome bridge",
+  "path": "ChromeBridge.exe",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://mohgpckhojdollflnleiofhhomddflhn/"
+  ]
+}
